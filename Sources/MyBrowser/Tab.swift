@@ -87,6 +87,7 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
         YouTubeAdBlocker.install(in: config.userContentController)
         SponsorBlock.install(in: config.userContentController)
         AdBlocker.apply(to: config.userContentController)
+        PasswordManager.install(in: config.userContentController)
         return config
     }
 
@@ -230,6 +231,7 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
         guard !isDiscarded, webView.url?.absoluteString != "about:blank" else { return }
         if let url = webView.url { onVisit?(webView.title ?? "", url) }
         loadFavicon()
+        PasswordHandler.shared.pageFinished(webView)
     }
 
     /// Finds the page's best icon (apple-touch-icon / PNG / ICO) and hands it to the shared store.

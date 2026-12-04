@@ -150,6 +150,8 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            PasswordSettingsSection()
+
             Section("Hidden from history") {
                 ForEach(hiddenSites.sites, id: \.self) { site in
                     HStack {
@@ -197,6 +199,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 1100)
+        .frame(width: 480, height: 780)
     }
 }
