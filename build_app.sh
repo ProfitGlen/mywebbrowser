@@ -34,8 +34,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Ad-hoc sign so macOS will run it without complaint.
-codesign --force --deep --sign - "$APP"
+# Sign so macOS will run it. With a private signing certificate (CODESIGN_IDENTITY, set by the
+# release build when available) the app keeps the same identity across updates, so macOS stops
+# asking for Keychain permission again after every update. Otherwise, ad-hoc sign.
+IDENTITY="${CODESIGN_IDENTITY:--}"
+if ! codesign --force --deep --sign "$IDENTITY" "$APP"; then
+    echo "Signing with the certificate failed; falling back to ad-hoc signing."
+    codesign --force --deep --sign - "$APP"
+fi
+codesign -dr - "$APP" 2>&1 | grep -i designated || true
 
 echo "Built $APP ($VERSION)"
 

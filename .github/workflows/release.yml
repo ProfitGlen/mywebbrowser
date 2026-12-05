@@ -36,8 +36,36 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Set up signing certificate
+        id: sign
+        if: steps.check.outputs.exists == 'false'
+        env:
+          CERT_P12: ${{ secrets.SIGNING_CERT_P12 }}
+        run: |
+          if [ -z "$CERT_P12" ]; then
+            echo "No signing certificate saved; using ad-hoc signing."
+            exit 0
+          fi
+          KC="$RUNNER_TEMP/build.keychain-db"
+          PW="$(uuidgen)"
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+          security create-keychain -p "$PW" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$PW" "$KC"
+          security import "$RUNNER_TEMP/sign.p12" -k "$KC" -P "mybrowser-signing" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$PW" "$KC"
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          # Trust it for code signing on this throwaway runner (best effort).
+          openssl pkcs12 -in "$RUNNER_TEMP/sign.p12" -clcerts -nokeys -passin pass:mybrowser-signing -out "$RUNNER_TEMP/cert.pem" || true
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.pem" || true
+          HASH="$(security find-identity -p codesigning "$KC" | awk '/MyBrowser Local Signing/ {print $2; exit}')"
+          echo "Signing identity: ${HASH:-none found}"
+          echo "identity=$HASH" >> "$GITHUB_OUTPUT"
+
       - name: Build MyBrowser.app
         if: steps.check.outputs.exists == 'false'
+        env:
+          CODESIGN_IDENTITY: ${{ steps.sign.outputs.identity }}
         run: bash build_app.sh
 
       - name: Zip
