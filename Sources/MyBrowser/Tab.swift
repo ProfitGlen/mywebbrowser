@@ -166,6 +166,40 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
         ensureLoaded()
     }
 
+    // MARK: Zoom (remembered for each site)
+
+    private static let zoomKey = "zoomByHost"
+    private static let zoomSteps: [Double] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+
+    private var zoomHost: String? { webView.url?.host?.lowercased() }
+
+    func setZoom(_ value: Double) {
+        let zoom = min(max(value, 0.3), 5.0)
+        webView.pageZoom = zoom
+        guard let host = zoomHost else { return }
+        var saved = UserDefaults.standard.dictionary(forKey: Tab.zoomKey) as? [String: Double] ?? [:]
+        if abs(zoom - 1.0) < 0.001 { saved.removeValue(forKey: host) } else { saved[host] = zoom }
+        UserDefaults.standard.set(saved, forKey: Tab.zoomKey)
+    }
+
+    func zoomIn() {
+        let current = Double(webView.pageZoom)
+        setZoom(Tab.zoomSteps.first { $0 > current + 0.001 } ?? current)
+    }
+
+    func zoomOut() {
+        let current = Double(webView.pageZoom)
+        setZoom(Tab.zoomSteps.last { $0 < current - 0.001 } ?? current)
+    }
+
+    func resetZoom() { setZoom(1.0) }
+
+    private func applySavedZoom() {
+        guard let host = zoomHost else { return }
+        let saved = (UserDefaults.standard.dictionary(forKey: Tab.zoomKey) as? [String: Double])?[host] ?? 1.0
+        if abs(Double(webView.pageZoom) - saved) > 0.001 { webView.pageZoom = saved }
+    }
+
     func goBack() { webView.goBack() }
     func goForward() { webView.goForward() }
     func reload() { webView.reload() }
@@ -226,6 +260,10 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
     }
 
     // MARK: WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        applySavedZoom()
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !isDiscarded, webView.url?.absoluteString != "about:blank" else { return }

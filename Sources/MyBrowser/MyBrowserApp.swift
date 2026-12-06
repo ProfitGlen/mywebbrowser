@@ -110,6 +110,18 @@ struct BrowserCommands: Commands {
             .keyboardShortcut("\\", modifiers: [.command, .option])
         }
 
+        CommandGroup(after: .sidebar) {
+            Divider()
+            Button("Zoom In") { state?.selected?.zoomIn() }
+                .keyboardShortcut("+", modifiers: .command)
+            Button("Zoom In (no Shift needed)") { state?.selected?.zoomIn() }
+                .keyboardShortcut("=", modifiers: .command)
+            Button("Zoom Out") { state?.selected?.zoomOut() }
+                .keyboardShortcut("-", modifiers: .command)
+            Button("Actual Size") { state?.selected?.resetZoom() }
+                .keyboardShortcut("0", modifiers: .command)
+        }
+
         CommandGroup(replacing: .newItem) {
             Button("New Tab") { state?.newTabAndFocus() }
                 .keyboardShortcut("t")

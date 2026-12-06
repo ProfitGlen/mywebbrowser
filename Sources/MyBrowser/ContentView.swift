@@ -4,7 +4,17 @@ import WebKit
 /// Bridges a Tab's WKWebView into SwiftUI.
 struct WebViewContainer: NSViewRepresentable {
     let tab: Tab
-    func makeNSView(context: Context) -> WKWebView { tab.webView }
+    func makeNSView(context: Context) -> WKWebView {
+        let web = tab.webView
+        // After switching tabs, give the page the keyboard so you can keep typing where you left off
+        // (unless you're typing in the address bar, or this is a blank tab waiting for an address).
+        let hasPage = tab.url != nil
+        DispatchQueue.main.async { [weak web] in
+            guard hasPage, let web, let window = web.window, !(window.firstResponder is NSText) else { return }
+            window.makeFirstResponder(web)
+        }
+        return web
+    }
     func updateNSView(_ nsView: WKWebView, context: Context) {}
 }
 
