@@ -9,6 +9,7 @@ import CryptoKit
 enum SponsorBlock {
     static let defaultsKey = "skipSponsors"
     static let handlerName = "mbSponsor"
+    static let world = WKContentWorld.world(name: "mbSponsor")
 
     static var isEnabled: Bool {
         UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? true
@@ -16,10 +17,13 @@ enum SponsorBlock {
 
     static func install(in controller: WKUserContentController) {
         guard isEnabled else { return }
-        controller.add(SponsorBlockHandler.shared, name: handlerName)
+        // Runs in its own isolated world so pages can't see it. A visible message handler
+        // (window.webkit.messageHandlers) is how some bot checks recognise an embedded browser.
+        controller.add(SponsorBlockHandler.shared, contentWorld: world, name: handlerName)
         controller.addUserScript(WKUserScript(source: source,
                                               injectionTime: .atDocumentStart,
-                                              forMainFrameOnly: false))
+                                              forMainFrameOnly: false,
+                                              in: world))
     }
 
     static let source = #"""
@@ -133,7 +137,7 @@ final class SponsorBlockHandler: NSObject, WKScriptMessageHandler {
             else { return }
             DispatchQueue.main.async {
                 webView?.evaluateJavaScript("window.__mbSetSegments && window.__mbSetSegments(\"\(id)\", \(json))",
-                                            in: frame, in: .page) { _ in }
+                                            in: frame, in: SponsorBlock.world) { _ in }
             }
         }.resume()
     }
