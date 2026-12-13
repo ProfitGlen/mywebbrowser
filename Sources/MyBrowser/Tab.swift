@@ -261,6 +261,20 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
 
     // MARK: WKNavigationDelegate
 
+    private var lastCrashReload = Date.distantPast
+
+    /// The page's web process crashed or macOS stopped it (often low memory). Without this the page
+    /// just freezes or goes blank and menus stop responding, so reload it (at most every 10 seconds).
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard !isDiscarded, Date().timeIntervalSince(lastCrashReload) > 10 else { return }
+        lastCrashReload = Date()
+        if let target = webView.url ?? url, target.scheme == "http" || target.scheme == "https" {
+            webView.load(URLRequest(url: target))
+        } else {
+            webView.reload()
+        }
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         applySavedZoom()
     }
