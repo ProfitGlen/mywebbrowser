@@ -19,7 +19,7 @@ final class PasswordStore: ObservableObject {
     private static let neverKey = "neverSavePasswordHosts"
 
     @Published private(set) var logins: [SavedLogin] = []
-    private var loaded = false
+    private(set) var loaded = false
     /// If macOS refused access to the Keychain, we never write, so existing logins can't be overwritten.
     private var readFailed = false
 
@@ -29,52 +29,76 @@ final class PasswordStore: ObservableObject {
          kSecAttrAccount as String: Self.account]
     }
 
-    func ensureLoaded() {
-        guard !loaded else { return }
+    private let keychainQueue = DispatchQueue(label: "MyBrowser.keychain")
+    private var loading = false
+    private var waiting: [() -> Void] = []
+
+    /// Reads the Keychain off the main thread, so a permission prompt from macOS can never freeze the
+    /// browser. `done` runs on the main thread afterwards; check `isLoaded` if it matters.
+    func whenLoaded(_ done: @escaping () -> Void) {
+        if loaded { done(); return }
+        waiting.append(done)
+        guard !loading else { return }
+        loading = true
         var q = query
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var out: CFTypeRef?
-        let status = SecItemCopyMatching(q as CFDictionary, &out)
-        if status == errSecSuccess, let data = out as? Data,
-           let decoded = try? JSONDecoder().decode([SavedLogin].self, from: data) {
-            logins = decoded
-            loaded = true
-        } else if status == errSecItemNotFound {
-            loaded = true
-        } else {
-            readFailed = true // denied or unreadable: try again next time, never overwrite
+        keychainQueue.async {
+            var out: CFTypeRef?
+            let status = SecItemCopyMatching(q as CFDictionary, &out)
+            let decoded = (out as? Data).flatMap { try? JSONDecoder().decode([SavedLogin].self, from: $0) }
+            DispatchQueue.main.async {
+                self.loading = false
+                if status == errSecSuccess, let decoded {
+                    self.logins = decoded
+                    self.loaded = true
+                    self.readFailed = false
+                } else if status == errSecItemNotFound {
+                    self.loaded = true
+                    self.readFailed = false
+                } else {
+                    self.readFailed = true // denied or unreadable: try again next time, never overwrite
+                }
+                let callbacks = self.waiting
+                self.waiting = []
+                callbacks.forEach { $0() }
+            }
         }
     }
 
     private func persist() {
         guard loaded, !readFailed, let data = try? JSONEncoder().encode(logins) else { return }
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status == errSecItemNotFound {
-            var add = query
-            add[kSecValueData as String] = data
-            SecItemAdd(add as CFDictionary, nil)
+        let base = query
+        keychainQueue.async {
+            let status = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            if status == errSecItemNotFound {
+                var add = base
+                add[kSecValueData as String] = data
+                SecItemAdd(add as CFDictionary, nil)
+            }
         }
     }
 
+    /// Saved logins for a site (only meaningful once `whenLoaded` has finished).
     func matches(host: String) -> [SavedLogin] {
-        ensureLoaded()
-        return logins.filter { $0.host == host }
+        logins.filter { $0.host == host }
     }
 
     /// Adds or updates a login; the newest goes first so it is the one filled in.
     func save(host: String, username: String, password: String) {
-        ensureLoaded()
-        guard loaded else { return }
-        logins.removeAll { $0.host == host && $0.username == username }
-        logins.insert(SavedLogin(host: host, username: username, password: password), at: 0)
-        persist()
+        whenLoaded {
+            guard self.loaded else { return }
+            self.logins.removeAll { $0.host == host && $0.username == username }
+            self.logins.insert(SavedLogin(host: host, username: username, password: password), at: 0)
+            self.persist()
+        }
     }
 
     func remove(_ login: SavedLogin) {
-        ensureLoaded()
-        logins.removeAll { $0 == login }
-        persist()
+        whenLoaded {
+            self.logins.removeAll { $0 == login }
+            self.persist()
+        }
     }
 
     // Sites you chose "Never Save" for.
@@ -233,9 +257,12 @@ final class PasswordHandler: NSObject, WKScriptMessageHandler {
     }
 
     private func fill(_ web: WKWebView, host: String) {
-        guard let login = PasswordStore.shared.matches(host: host).first,
-              let u = jsString(login.username), let p = jsString(login.password) else { return }
-        web.evaluateJavaScript("window.__mbFill && window.__mbFill(\(u), \(p))", in: nil, in: .defaultClient) { _ in }
+        PasswordStore.shared.whenLoaded { [weak self, weak web] in
+            guard let self, let web,
+                  let login = PasswordStore.shared.matches(host: host).first,
+                  let u = self.jsString(login.username), let p = self.jsString(login.password) else { return }
+            web.evaluateJavaScript("window.__mbFill && window.__mbFill(\(u), \(p))", in: nil, in: .defaultClient) { _ in }
+        }
     }
 
     private func jsString(_ s: String) -> String? {
@@ -247,14 +274,22 @@ final class PasswordHandler: NSObject, WKScriptMessageHandler {
         let key = ObjectIdentifier(web)
         guard let p = pending.removeValue(forKey: key) else { return }
         let store = PasswordStore.shared
-        let existing = store.matches(host: p.host).first { $0.username == p.username }
-        if existing?.password == p.password { return } // already saved, nothing to ask
+        store.whenLoaded { [weak self, weak web] in
+            guard let self, let web, store.loaded else { return }
+            self.showSaveAlert(web, p.host, p.username, p.password)
+        }
+    }
+
+    private func showSaveAlert(_ web: WKWebView, _ host: String, _ username: String, _ password: String) {
+        let store = PasswordStore.shared
+        let existing = store.matches(host: host).first { $0.username == username }
+        if existing?.password == password { return } // already saved, nothing to ask
 
         let alert = NSAlert()
-        alert.messageText = existing == nil ? "Save password for \(p.host)?" : "Update saved password for \(p.host)?"
-        alert.informativeText = p.username.isEmpty
+        alert.messageText = existing == nil ? "Save password for \(host)?" : "Update saved password for \(host)?"
+        alert.informativeText = username.isEmpty
             ? "MyBrowser can fill this in for you next time. It is stored in your Mac's Keychain."
-            : "Username: \(p.username)\n\nMyBrowser can fill this in for you next time. It is stored in your Mac's Keychain."
+            : "Username: \(username)\n\nMyBrowser can fill this in for you next time. It is stored in your Mac's Keychain."
         alert.addButton(withTitle: existing == nil ? "Save" : "Update")
         alert.addButton(withTitle: "Not Now")
         alert.addButton(withTitle: "Never for This Site")
@@ -262,9 +297,9 @@ final class PasswordHandler: NSObject, WKScriptMessageHandler {
         let handle: (NSApplication.ModalResponse) -> Void = { response in
             switch response {
             case .alertFirstButtonReturn:
-                store.save(host: p.host, username: p.username, password: p.password)
+                store.save(host: host, username: username, password: password)
             case .alertThirdButtonReturn:
-                store.neverSave(p.host)
+                store.neverSave(host)
             default:
                 break
             }
@@ -312,6 +347,6 @@ struct PasswordSettingsSection: View {
                 }
             }
         }
-        .onAppear { store.ensureLoaded() }
+        .onAppear { store.whenLoaded {} }
     }
 }
