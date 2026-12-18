@@ -97,13 +97,13 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
       var blocked = /\\/ap\\/(signin|cvf)|\\/errors\\/validateCaptcha/.test(location.href) ||
         /robot check|sign-in|sign in/i.test(document.title);
       var out = [];
-      document.querySelectorAll('[data-hook="review"]').forEach(function (el) {
+      document.querySelectorAll('[data-hook="review"], [id^="customer_review"], div.review[id]').forEach(function (el) {
         function t(sel) { var n = el.querySelector(sel); return n ? (n.textContent || '').replace(/\\s+/g, ' ').trim() : ''; }
         out.push({
           id: el.id || '',
-          star: t('[data-hook="review-star-rating"], [data-hook="cmps-review-star-rating"]'),
-          body: t('[data-hook="review-body"]'),
-          dateText: t('[data-hook="review-date"]'),
+          star: t('[data-hook="review-star-rating"], [data-hook="cmps-review-star-rating"], [data-hook*="review-star-rating"], .review-rating .a-icon-alt'),
+          body: t('[data-hook="review-body"], .review-text-content'),
+          dateText: t('[data-hook="review-date"], .review-date'),
           verified: !!el.querySelector('[data-hook="avp-badge"], [data-hook="avp-badge-linkless"]'),
           vine: !!el.querySelector('[data-hook*="vine"]')
         });
@@ -125,6 +125,23 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
                 let info = "page title: \(obj["title"] as? String ?? "?") | address: \((obj["url"] as? String ?? "?").prefix(90))"
                 c.resume(returning: (blocked, json, arr.count, info))
             }
+        }
+    }
+
+    private static let diagJS = """
+    (function () {
+      window.scrollTo(0, document.body.scrollHeight);
+      var hooks = {};
+      document.querySelectorAll('[data-hook]').forEach(function (e) { var h = e.getAttribute('data-hook'); hooks[h] = (hooks[h] || 0) + 1; });
+      var names = Object.keys(hooks).slice(0, 14).map(function (k) { return k + ':' + hooks[k]; }).join(', ');
+      var txt = (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').trim().slice(0, 160);
+      return 'hooks[' + names + '] text[' + txt + ']';
+    })()
+    """
+
+    private func peek() async -> String {
+        await withCheckedContinuation { (c: CheckedContinuation<String, Never>) in
+            web.evaluateJavaScript(Self.diagJS) { result, _ in c.resume(returning: (result as? String) ?? "no details") }
         }
     }
 
@@ -153,7 +170,14 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
                 let ok = await load(url)
                 if !ok { report(page, reviews: "[]", status: "", note: "The reviews page did not finish loading (page \(done)), so reading stopped. Got \(got) reviews."); return }
                 try? await Task.sleep(nanoseconds: 700_000_000)
-                let r = await read()
+                var r = await read()
+                var tries = 0
+                while r.count == 0 && !r.blocked && tries < 7 {   // give a slow page a few seconds
+                    tries += 1
+                    _ = await peek()   // also scrolls down, which makes Amazon load lazy content
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    r = await read()
+                }
                 if r.blocked {
                     report(page, reviews: "[]", status: "", note: got > 0
                            ? "Amazon asked for a sign-in or a check part-way, so only \(got) reviews were read."
@@ -161,7 +185,7 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
                     return
                 }
                 if r.count == 0 {
-                    if got == 0 { report(page, reviews: "[]", status: "", note: "Found no reviews on Amazon's reviews page (\(r.info))."); return }
+                    if got == 0 { report(page, reviews: "[]", status: "", note: "Found no reviews on Amazon's reviews page (\(r.info)) \(await peek())"); return }
                     break // no more pages for this sort order
                 }
                 got += r.count
