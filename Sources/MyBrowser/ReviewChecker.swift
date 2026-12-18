@@ -1,4 +1,5 @@
 import WebKit
+import AppKit
 
 /// Shows a "review trust score" on product pages (Amazon, and any shop that publishes its reviews as
 /// schema.org data). It looks only at patterns in the reviews already on the page: a lopsided rating
@@ -19,6 +20,27 @@ enum ReviewChecker {
                                               injectionTime: .atDocumentEnd,
                                               forMainFrameOnly: true,
                                               in: world))
+    }
+
+    /// Menu helper: reports what the review script can see on the current page.
+    static func diagnose(_ tab: Tab?) {
+        guard let tab else { return }
+        let js = """
+        JSON.stringify({scriptLoaded: !!window.__mbReviewScore, badgeOnPage: !!document.querySelector('[data-mb-review-score]'), url: location.href, productTitle: !!document.getElementById('productTitle'), reviewElements: document.querySelectorAll('[data-hook="review"]').length, histogram: !!document.querySelector('#histogramTable'), jsonLd: document.querySelectorAll('script[type="application/ld+json"]').length})
+        """
+        tab.webView.evaluateJavaScript(js, in: nil, in: world) { result in
+            let text: String
+            switch result {
+            case .success(let v): text = "Enabled in Settings: \(isEnabled)\n\(v)"
+            case .failure(let e): text = "Enabled in Settings: \(isEnabled)\nError: \(e.localizedDescription)"
+            }
+            DispatchQueue.main.async {
+                let alert = NSAlert()
+                alert.messageText = "Review score diagnostics"
+                alert.informativeText = text
+                alert.runModal()
+            }
+        }
     }
 
     static let source = #"""

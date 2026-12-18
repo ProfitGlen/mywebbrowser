@@ -120,6 +120,8 @@ struct BrowserCommands: Commands {
                 .keyboardShortcut("-", modifiers: .command)
             Button("Actual Size") { state?.selected?.resetZoom() }
                 .keyboardShortcut("0", modifiers: .command)
+            Divider()
+            Button("Review Score Diagnostics") { ReviewChecker.diagnose(state?.selected) }
         }
 
         CommandGroup(replacing: .newItem) {
