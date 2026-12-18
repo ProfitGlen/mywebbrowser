@@ -312,20 +312,32 @@ enum ReviewChecker {
     if (more) more.addEventListener('click', loadMore);
   }
 
+  function scrollToReviews() {
+    var el = document.querySelector('#cm-cr-dp-review-list, #reviewsMedley, #customerReviews, #cm_cr-review_list, [data-hook="reviews-medley-footer"]');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else window.scrollTo({ top: document.body.scrollHeight * 0.6, behavior: 'smooth' });
+  }
   function renderStub(data) {
     var sig = 'stub|' + data.reviews.length + '|' + state.busy + '|' + (state.note || '');
     if (sig === state.sig && state.host && state.host.isConnected) return;
     state.sig = sig;
     ensureHost();
+    var n = data.reviews.length, total = data.meta && data.meta.total;
+    var sub = n === 0
+      ? 'Individual reviews have not loaded on this page yet' + (total === total && total ? ' (' + total.toLocaleString() + ' ratings)' : '')
+      : 'Only ' + n + ' review' + (n === 1 ? '' : 's') + ' loaded so far, not enough to score';
     var html = '<style>' + CSS + '</style><div class="card"><div class="head" id="head">' +
       '<div class="ring" style="background:#8e8e93">?</div>' +
-      '<div><div class="title">Review trust score</div><div class="muted">Only ' + data.reviews.length + ' review' + (data.reviews.length === 1 ? '' : 's') + ' on this page, not enough to score</div></div>' +
-      '<button class="x" id="close" title="Hide for this page">\u00d7</button></div><div class="body">';
+      '<div><div class="title">Review trust score</div><div class="muted">' + esc(sub) + '</div></div>' +
+      '<button class="x" id="close" title="Hide for this page">\u00d7</button></div><div class="body">' +
+      '<div class="f"><span class="dot info"></span><span>Amazon loads reviews as you scroll. Scroll down to the Customer reviews section and this will score automatically.</span></div>';
     if (state.note) html += '<div class="f"><span class="dot info"></span><span>' + esc(state.note) + '</span></div>';
+    html += '<button class="btn" id="scroll">Scroll to reviews</button>';
     if (amazonAsin()) html += '<button class="btn" id="more"' + (state.busy ? ' disabled' : '') + '>' + esc(state.busy || 'Check more reviews') + '</button>';
     html += '</div></div>';
     state.root.innerHTML = html;
     state.root.getElementById('close').addEventListener('click', function () { state.dismissed = true; removePanel(); });
+    state.root.getElementById('scroll').addEventListener('click', scrollToReviews);
     var more = state.root.getElementById('more');
     if (more) more.addEventListener('click', loadMore);
   }
@@ -339,10 +351,11 @@ enum ReviewChecker {
       if (page > maxPages) { finish(); return; }
       state.busy = 'Checking page ' + page + ' of ' + maxPages + '…'; state.sig = ''; run(true);
       var url = location.origin + '/product-reviews/' + asin + '/?sortBy=recent&reviewerType=all_reviews&pageNumber=' + page;
-      fetch(url, { credentials: 'include' }).then(function (r) { return r.text(); }).then(function (html) {
+      var signin = false;
+      fetch(url, { credentials: 'include' }).then(function (r) { signin = /\/ap\/(signin|cvf)|signin/i.test(r.url || ''); return r.text(); }).then(function (html) {
         var doc = new DOMParser().parseFromString(html, 'text/html');
         var got = amazonReviews(doc);
-        if (!got.length) { state.busy = ''; state.note = 'Amazon did not return more reviews (it may need you to sign in).'; finish(true); return; }
+        if (!got.length) { state.busy = ''; state.note = signin ? 'Amazon asked for a sign-in on its reviews page, so more reviews could not be loaded. Scrolling down to the reviews on this page still works.' : 'Amazon did not return more reviews. Scrolling down to the reviews on this page still works.'; finish(true); return; }
         got.forEach(function (r) { state.more.push(r); added++; });
         page++;
         setTimeout(step, 700);
