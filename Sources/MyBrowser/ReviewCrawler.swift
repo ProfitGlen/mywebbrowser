@@ -1,4 +1,5 @@
 import WebKit
+import AppKit
 
 /// Reads many pages of an Amazon product's reviews, one page at a time, in a hidden tab that shares your
 /// Amazon sign-in. It behaves like you clicking "See more reviews", at a relaxed pace, and hands what it
@@ -33,6 +34,7 @@ final class ReviewCrawlHandler: NSObject, WKScriptMessageHandler {
 @MainActor
 final class ReviewCrawler: NSObject, WKNavigationDelegate {
     private let web: WKWebView
+    private var window: NSWindow?
     private var cont: CheckedContinuation<Bool, Never>?
     private var loadID = 0
 
@@ -43,6 +45,23 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
         web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1100, height: 900), configuration: cfg)
         super.init()
         web.navigationDelegate = self
+        // A web view that isn't in any window can be paused by the system, so give it an invisible one.
+        let w = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1100, height: 900),
+                         styleMask: [.borderless], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.alphaValue = 0.01
+        w.ignoresMouseEvents = true
+        w.hasShadow = false
+        w.contentView = web
+        w.orderFrontRegardless()
+        window = w
+    }
+
+    private func closeWindow() {
+        window?.orderOut(nil)
+        window?.contentView = nil
+        window?.close()
+        window = nil
     }
 
     private func load(_ url: URL) async -> Bool {
@@ -89,21 +108,22 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
           vine: !!el.querySelector('[data-hook*="vine"]')
         });
       });
-      return JSON.stringify({ blocked: blocked, reviews: out });
+      return JSON.stringify({ blocked: blocked, reviews: out, title: document.title, url: location.href });
     })()
     """
 
-    private func read() async -> (blocked: Bool, reviews: String, count: Int) {
-        await withCheckedContinuation { (c: CheckedContinuation<(blocked: Bool, reviews: String, count: Int), Never>) in
+    private func read() async -> (blocked: Bool, reviews: String, count: Int, info: String) {
+        await withCheckedContinuation { (c: CheckedContinuation<(blocked: Bool, reviews: String, count: Int, info: String), Never>) in
             web.evaluateJavaScript(Self.extractJS) { result, _ in
                 guard let s = result as? String, let data = s.data(using: .utf8),
                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    c.resume(returning: (false, "[]", 0)); return
+                    c.resume(returning: (false, "[]", 0, "page could not be read")); return
                 }
                 let blocked = obj["blocked"] as? Bool ?? false
                 let arr = obj["reviews"] as? [Any] ?? []
                 let json = (try? JSONSerialization.data(withJSONObject: arr)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-                c.resume(returning: (blocked, json, arr.count))
+                let info = "page title: \(obj["title"] as? String ?? "?") | address: \((obj["url"] as? String ?? "?").prefix(90))"
+                c.resume(returning: (blocked, json, arr.count, info))
             }
         }
     }
@@ -118,6 +138,7 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
     }
 
     func run(asin: String, origin: String, report page: WKWebView) async {
+        defer { closeWindow() }
         // Amazon shows at most about 10 pages (100 reviews) per sort order, so use two orders.
         let sorts = ["recent", "helpful"]
         let maxPages = 10
@@ -130,16 +151,19 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
                 report(page, reviews: "[]", status: "Reading reviews… page \(done) of \(total) (\(got) found)", note: "")
                 guard let url = URL(string: "\(origin)/product-reviews/\(asin)/?ie=UTF8&reviewerType=all_reviews&sortBy=\(sort)&pageNumber=\(p)") else { continue }
                 let ok = await load(url)
-                if !ok { report(page, reviews: "[]", status: "", note: "Amazon was slow to respond, so reading stopped early."); return }
+                if !ok { report(page, reviews: "[]", status: "", note: "The reviews page did not finish loading (page \(done)), so reading stopped. Got \(got) reviews."); return }
                 try? await Task.sleep(nanoseconds: 700_000_000)
                 let r = await read()
                 if r.blocked {
                     report(page, reviews: "[]", status: "", note: got > 0
                            ? "Amazon asked for a sign-in or a check part-way, so only \(got) reviews were read."
-                           : "Amazon asked for a sign-in or a robot check on its reviews page. Sign in to Amazon in this browser, then try again.")
+                           : "Amazon asked for a sign-in or a robot check on its reviews page (\(r.info)). Sign in to Amazon in this browser, then try again.")
                     return
                 }
-                if r.count == 0 { break } // no more pages for this sort order
+                if r.count == 0 {
+                    if got == 0 { report(page, reviews: "[]", status: "", note: "Found no reviews on Amazon's reviews page (\(r.info))."); return }
+                    break // no more pages for this sort order
+                }
                 got += r.count
                 report(page, reviews: r.reviews, status: "Reading reviews… page \(done) of \(total) (\(got) found)", note: "")
                 // relaxed pace, like a person
@@ -147,6 +171,6 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
                 if r.count < 8 { break }
             }
         }
-        report(page, reviews: "[]", status: "", note: got == 0 ? "No reviews could be read from Amazon's reviews pages." : "")
+        report(page, reviews: "[]", status: "", note: "")
     }
 }
