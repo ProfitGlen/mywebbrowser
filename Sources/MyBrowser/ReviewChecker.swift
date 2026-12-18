@@ -387,12 +387,15 @@ enum ReviewChecker {
   }
 
   var timer = null;
-  function schedule() { clearTimeout(timer); timer = setTimeout(function () { run(false); }, 1200); }
+  function safeRun(force) { try { run(force); } catch (e) { if (window.console) console.log('review score error', e); } }
+  // Throttle, not debounce: busy pages (Amazon) mutate constantly and would starve a debounce forever.
+  function schedule() { if (timer) return; timer = setTimeout(function () { timer = null; safeRun(false); }, 1500); }
   if (isAmazon) {
     new MutationObserver(schedule).observe(document.body || document.documentElement, { childList: true, subtree: true });
+    [1200, 3000, 6000, 12000].forEach(function (ms) { setTimeout(function () { safeRun(false); }, ms); });
     schedule();
   } else {
-    [1000, 4000, 10000].forEach(function (ms) { setTimeout(function () { run(false); }, ms); });
+    [1000, 4000, 10000].forEach(function (ms) { setTimeout(function () { safeRun(false); }, ms); });
   }
   window.__mbReviewAnalyze = analyze; // for testing
 })();
