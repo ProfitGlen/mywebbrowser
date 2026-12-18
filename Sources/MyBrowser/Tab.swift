@@ -88,6 +88,7 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
         SponsorBlock.install(in: config.userContentController)
         AdBlocker.apply(to: config.userContentController)
         PasswordManager.install(in: config.userContentController)
+        ReviewChecker.install(in: config.userContentController)
         return config
     }
 

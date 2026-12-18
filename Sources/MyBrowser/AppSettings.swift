@@ -63,6 +63,7 @@ struct SettingsView: View {
     @State private var newHiddenSite = ""
     @AppStorage("blockYouTubeAds") private var blockYouTubeAds = true
     @AppStorage("blockAds") private var blockAds = true
+    @AppStorage("reviewScore") private var reviewScore = true
     @AppStorage("skipSponsors") private var skipSponsors = true
     @EnvironmentObject var history: HistoryStore
     @EnvironmentObject var updater: Updater
@@ -146,6 +147,13 @@ struct SettingsView: View {
             Section("YouTube sponsors") {
                 Toggle("Skip sponsored segments", isOn: $skipSponsors)
                 Text("Uses SponsorBlock, a community database (sponsor.ajay.app). It skips sponsor reads, self-promotion and subscribe reminders. For each video, only a short code made from the video ID is sent to SponsorBlock, not the video itself. Applies to tabs opened after you change it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Shopping") {
+                Toggle("Show a review trust score on product pages", isOn: $reviewScore)
+                Text("Works on Amazon and on shops that publish their reviews in a standard format. It looks for warning signs in the reviews on the page, such as too many 5-star ratings, few verified purchases, reviews posted in bursts, or copy-pasted text, and shows a score from 0 to 100. It is an estimate, not proof that a review is fake. Applies to tabs opened after you change it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
