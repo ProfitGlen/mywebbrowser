@@ -353,5 +353,5 @@ enum ReviewChecker {
   window.__mbReviewAnalyze = analyze; // for testing
 })();
 
-    """#
+"""#
 }
