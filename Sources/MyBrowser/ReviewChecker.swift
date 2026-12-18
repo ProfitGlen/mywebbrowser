@@ -296,7 +296,7 @@ enum ReviewChecker {
     state.sig = sig;
     ensureHost();
     var html = '<style>' + CSS + '</style><div class="card"><div class="head" id="head">' +
-      '<div class="ring">?</div>' +
+      '<div class="ring" style="background:#8e8e93">?</div>' +
       '<div><div class="title">Review trust score</div><div class="muted">Only ' + data.reviews.length + ' review' + (data.reviews.length === 1 ? '' : 's') + ' on this page, not enough to score</div></div>' +
       '<button class="x" id="close" title="Hide for this page">\u00d7</button></div><div class="body">';
     if (state.note) html += '<div class="f"><span class="dot info"></span><span>' + esc(state.note) + '</span></div>';
