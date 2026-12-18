@@ -290,6 +290,24 @@ enum ReviewChecker {
     if (more) more.addEventListener('click', loadMore);
   }
 
+  function renderStub(data) {
+    var sig = 'stub|' + data.reviews.length + '|' + state.busy + '|' + (state.note || '');
+    if (sig === state.sig && state.host && state.host.isConnected) return;
+    state.sig = sig;
+    ensureHost();
+    var html = '<style>' + CSS + '</style><div class="card"><div class="head" id="head">' +
+      '<div class="ring">?</div>' +
+      '<div><div class="title">Review trust score</div><div class="muted">Only ' + data.reviews.length + ' review' + (data.reviews.length === 1 ? '' : 's') + ' on this page, not enough to score</div></div>' +
+      '<button class="x" id="close" title="Hide for this page">\u00d7</button></div><div class="body">';
+    if (state.note) html += '<div class="f"><span class="dot info"></span><span>' + esc(state.note) + '</span></div>';
+    if (amazonAsin()) html += '<button class="btn" id="more"' + (state.busy ? ' disabled' : '') + '>' + esc(state.busy || 'Check more reviews') + '</button>';
+    html += '</div></div>';
+    state.root.innerHTML = html;
+    state.root.getElementById('close').addEventListener('click', function () { state.dismissed = true; removePanel(); });
+    var more = state.root.getElementById('more');
+    if (more) more.addEventListener('click', loadMore);
+  }
+
   // --------------------------------------------------------- loading more
   function loadMore() {
     var asin = amazonAsin();
@@ -335,7 +353,11 @@ enum ReviewChecker {
     if (location.href !== state.url) { state.url = location.href; state.more = []; state.dismissed = false; state.open = false; state.busy = ''; ldCache = null; removePanel(); }
     if (state.dismissed) return;
     var data = collect();
-    if (!data || !(data.reviews.length >= 5 || (data.hist && data.reviews.length >= 1))) { removePanel(); return; }
+    if (!data) { removePanel(); return; }
+    if (!(data.reviews.length >= 5 || (data.hist && data.reviews.length >= 1))) {
+      if (isAmazon) { renderStub(data); } else { removePanel(); }
+      return;
+    }
     var sig = data.reviews.length + '|' + (data.hist ? [5, 4, 3, 2, 1].map(function (s) { return data.hist[s]; }).join(',') : '') + '|' + state.open + '|' + state.busy;
     if (!force && sig === state.sig) return;
     state.sig = sig;
