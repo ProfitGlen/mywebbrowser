@@ -185,7 +185,11 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
                     return
                 }
                 if r.count == 0 {
-                    if got == 0 { report(page, reviews: "[]", status: "", note: "Found no reviews on Amazon's reviews page (\(r.info)) \(await peek())"); return }
+                    if got == 0 {
+                        let details = await peek()
+                        report(page, reviews: "[]", status: "", note: "Found no reviews on Amazon's reviews page (\(r.info)) \(details)")
+                        return
+                    }
                     break // no more pages for this sort order
                 }
                 got += r.count
