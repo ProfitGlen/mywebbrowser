@@ -16,6 +16,7 @@ enum ReviewChecker {
 
     static func install(in controller: WKUserContentController) {
         guard isEnabled else { return }
+        controller.add(ReviewCrawlHandler.shared, contentWorld: world, name: ReviewCrawlHandler.handlerName)
         controller.addUserScript(WKUserScript(source: source,
                                               injectionTime: .atDocumentEnd,
                                               forMainFrameOnly: true,
@@ -297,7 +298,7 @@ enum ReviewChecker {
       if (!result.findings.length) html += '<div class="f muted">Not enough information to find patterns.</div>';
       if (state.note) html += '<div class="f"><span class="dot info"></span><span>' + esc(state.note) + '</span></div>';
       if (isAmazon && amazonAsin()) {
-        html += '<button class="btn" id="more"' + (state.busy ? ' disabled' : '') + '>' + esc(state.busy || 'Check more reviews') + '</button>';
+        html += '<button class="btn" id="more"' + (state.busy ? ' disabled' : '') + '>' + esc(state.busy || 'Check all reviews') + '</button>';
       }
       html += '<div class="note muted">An estimate from patterns in the reviews shown, not proof that any review is fake or real. It never changes what the site displays.</div></div>';
     }
@@ -333,7 +334,7 @@ enum ReviewChecker {
       '<div class="f"><span class="dot info"></span><span>Amazon loads reviews as you scroll. Scroll down to the Customer reviews section and this will score automatically.</span></div>';
     if (state.note) html += '<div class="f"><span class="dot info"></span><span>' + esc(state.note) + '</span></div>';
     html += '<button class="btn" id="scroll">Scroll to reviews</button>';
-    if (amazonAsin()) html += '<button class="btn" id="more"' + (state.busy ? ' disabled' : '') + '>' + esc(state.busy || 'Check more reviews') + '</button>';
+    if (amazonAsin()) html += '<button class="btn" id="more"' + (state.busy ? ' disabled' : '') + '>' + esc(state.busy || 'Check all reviews') + '</button>';
     html += '</div></div>';
     state.root.innerHTML = html;
     state.root.getElementById('close').addEventListener('click', function () { state.dismissed = true; removePanel(); });
@@ -342,10 +343,36 @@ enum ReviewChecker {
     if (more) more.addEventListener('click', loadMore);
   }
 
+  // Called from the app after it reads review pages in a hidden tab.
+  var ingestSeen = null;
+  window.__mbIngest = function (arr, status, note) {
+    if (!ingestSeen) { ingestSeen = {}; state.more.forEach(function (r) { ingestSeen[r.id || r.body.slice(0, 80)] = 1; }); }
+    (arr || []).forEach(function (x) {
+      var r = { id: x.id || '', rating: decimal(x.star), body: String(x.body || ''), date: parseDate(x.dateText), verified: !!x.verified, vine: !!x.vine };
+      var k = r.id || r.body.slice(0, 80);
+      if (ingestSeen[k]) return;
+      ingestSeen[k] = 1; state.more.push(r);
+    });
+    state.busy = status || '';
+    if (note) state.note = note;
+    state.sig = '';
+    safeRun(true);
+  };
+  function crawlViaApp() {
+    try {
+      var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.mbReviewCrawl;
+      if (!h) return false;
+      state.busy = 'Starting…'; state.note = ''; state.sig = ''; safeRun(true);
+      h.postMessage({ asin: amazonAsin(), origin: location.origin });
+      return true;
+    } catch (e) { return false; }
+  }
+
   // --------------------------------------------------------- loading more
   function loadMore() {
     var asin = amazonAsin();
     if (!asin || state.busy) return;
+    if (crawlViaApp()) return;
     var added = 0, page = 1, maxPages = 5;
     function step() {
       if (page > maxPages) { finish(); return; }
@@ -385,7 +412,7 @@ enum ReviewChecker {
   }
 
   function run(force) {
-    if (location.href !== state.url) { state.url = location.href; state.more = []; state.dismissed = false; state.open = false; state.busy = ''; ldCache = null; removePanel(); }
+    if (location.href !== state.url) { state.url = location.href; state.more = []; ingestSeen = null; state.dismissed = false; state.open = false; state.busy = ''; ldCache = null; removePanel(); }
     if (state.dismissed) return;
     var data = collect();
     if (!data) { removePanel(); return; }
