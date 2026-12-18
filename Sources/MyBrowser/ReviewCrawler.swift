@@ -156,49 +156,72 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
 
     func run(asin: String, origin: String, report page: WKWebView) async {
         defer { closeWindow() }
-        // Amazon shows at most about 10 pages (100 reviews) per sort order, so use two orders.
-        let sorts = ["recent", "helpful"]
-        let maxPages = 10
-        let total = sorts.count * maxPages
-        var done = 0
-        var got = 0
-        for sort in sorts {
-            for p in 1...maxPages {
-                done += 1
-                report(page, reviews: "[]", status: "Reading reviews… page \(done) of \(total) (\(got) found)", note: "")
-                guard let url = URL(string: "\(origin)/product-reviews/\(asin)/?ie=UTF8&reviewerType=all_reviews&sortBy=\(sort)&pageNumber=\(p)") else { continue }
+        // Amazon only lets anyone page through about 100 reviews per view, and sometimes repeats the same
+        // page. So read several different views (sort order x star rating) and stop each one as soon as a
+        // page brings nothing new.
+        struct View { let sort: String; let star: String; let maxPages: Int }
+        var views: [View] = [View(sort: "recent", star: "all_stars", maxPages: 10),
+                             View(sort: "helpful", star: "all_stars", maxPages: 10)]
+        for star in ["five_star", "one_star", "four_star", "two_star", "three_star"] {
+            views.append(View(sort: "recent", star: star, maxPages: 5))
+        }
+        let loadCap = 45
+        var loads = 0
+        var seen = Set<String>()
+        var viewReport: [String] = []
+        var failedNote = ""
+
+        outer: for v in views {
+            var newInView = 0
+            for p in 1...v.maxPages {
+                if loads >= loadCap { break outer }
+                loads += 1
+                report(page, reviews: "[]", status: "Reading reviews… \(seen.count) found (page \(loads))", note: "")
+                guard let url = URL(string: "\(origin)/product-reviews/\(asin)/?ie=UTF8&reviewerType=all_reviews&sortBy=\(v.sort)&filterByStar=\(v.star)&pageNumber=\(p)") else { break }
                 let ok = await load(url)
-                if !ok { report(page, reviews: "[]", status: "", note: "The reviews page did not finish loading (page \(done)), so reading stopped. Got \(got) reviews."); return }
+                if !ok { failedNote = "A reviews page did not finish loading, so reading stopped early."; break outer }
                 try? await Task.sleep(nanoseconds: 700_000_000)
                 var r = await read()
                 var tries = 0
-                while r.count == 0 && !r.blocked && tries < 7 {   // give a slow page a few seconds
+                while r.count == 0 && !r.blocked && tries < 5 {
                     tries += 1
-                    _ = await peek()   // also scrolls down, which makes Amazon load lazy content
+                    _ = await peek()
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     r = await read()
                 }
                 if r.blocked {
-                    report(page, reviews: "[]", status: "", note: got > 0
-                           ? "Amazon asked for a sign-in or a check part-way, so only \(got) reviews were read."
-                           : "Amazon asked for a sign-in or a robot check on its reviews page (\(r.info)). Sign in to Amazon in this browser, then try again.")
-                    return
+                    failedNote = seen.isEmpty
+                        ? "Amazon asked for a sign-in or a robot check on its reviews page (\(r.info)). Sign in to Amazon in this browser, then try again."
+                        : "Amazon asked for a sign-in or a check part-way, so reading stopped with \(seen.count) reviews."
+                    break outer
                 }
                 if r.count == 0 {
-                    if got == 0 {
+                    if seen.isEmpty {
                         let details = await peek()
-                        report(page, reviews: "[]", status: "", note: "Found no reviews on Amazon's reviews page (\(r.info)) \(details)")
-                        return
+                        failedNote = "Found no reviews on Amazon's reviews page (\(r.info)) \(details)"
+                        break outer
                     }
-                    break // no more pages for this sort order
+                    break // this view has no more pages
                 }
-                got += r.count
-                report(page, reviews: r.reviews, status: "Reading reviews… page \(done) of \(total) (\(got) found)", note: "")
-                // relaxed pace, like a person
-                try? await Task.sleep(nanoseconds: UInt64.random(in: 900_000_000...1_800_000_000))
-                if r.count < 8 { break }
+                // count how many of this page's reviews are new
+                var fresh = 0
+                if let data = r.reviews.data(using: .utf8),
+                   let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+                    for item in arr {
+                        let id = (item["id"] as? String) ?? ""
+                        let body = String(((item["body"] as? String) ?? "").prefix(80))
+                        let key = id.isEmpty ? body : id
+                        if !key.isEmpty, seen.insert(key).inserted { fresh += 1 }
+                    }
+                }
+                newInView += fresh
+                report(page, reviews: r.reviews, status: "Reading reviews… \(seen.count) found (page \(loads))", note: "")
+                try? await Task.sleep(nanoseconds: UInt64.random(in: 800_000_000...1_500_000_000))
+                if fresh == 0 { break } // Amazon repeated itself: move on to the next view
             }
+            viewReport.append("\(v.star.replacingOccurrences(of: "_star", with: "").replacingOccurrences(of: "_stars", with: ""))/\(v.sort):\(newInView)")
         }
-        report(page, reviews: "[]", status: "", note: "")
+        let summary = "Read \(seen.count) different reviews from \(loads) pages (" + viewReport.joined(separator: ", ") + ")."
+        report(page, reviews: "[]", status: "", note: failedNote.isEmpty ? summary : failedNote + " " + summary)
     }
 }
