@@ -161,8 +161,18 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
           return 'clicked:' + (txt || 'next');
         }
       }
-      var seen = list.filter(visible).map(function (e) { return (e.innerText || e.value || e.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim(); })
-        .filter(function (t) { return t && t.length < 40; }).slice(0, 25);
+      // Nothing matched: describe the lower part of the page so we can see what Amazon offers there.
+      var all = [].slice.call(document.querySelectorAll('a, button, [role="button"], input[type="submit"], [data-hook]'));
+      var interesting = all.filter(function (e) {
+        var t = (e.innerText || e.value || e.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+        var h = e.getAttribute('data-hook') || '';
+        return !e.closest('[data-hook="review"]') && ((t && t.length < 40 && /more|next|page|review|sort|filter|star|top|all/i.test(t)) || /more|next|pagination|paging|load/i.test(h));
+      }).slice(0, 25).map(function (e) {
+        var t = (e.innerText || e.value || e.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 30);
+        return e.tagName.toLowerCase() + (e.getAttribute('data-hook') ? '[' + e.getAttribute('data-hook') + ']' : '') + ':' + t;
+      });
+      var bottom = (document.body.innerText || '').replace(/\\s+/g, ' ').trim().slice(-220);
+      var seen = ['candidates: ' + interesting.join(' | '), 'page bottom: ' + bottom];
       return 'none:' + seen.join(' | ');
     })()
     """
@@ -263,7 +273,7 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
         }
         var summary = "Read \(seen.count) different reviews (\(perPass.joined(separator: ", ")); \(clicks) clicks)."
         if clicks == 0, lastClickInfo.hasPrefix("none") {
-            summary += " Could not find a 'See more reviews' button. Buttons on the page: \(lastClickInfo.dropFirst(5))"
+            summary += " Could not find a 'See more reviews' button. \(lastClickInfo.dropFirst(5))"
         }
         report(page, reviews: "[]", status: "", note: failedNote.isEmpty ? summary : failedNote + " " + summary)
     }
