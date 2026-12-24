@@ -145,6 +145,34 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
         }
     }
 
+    private static let clickJS = """
+    (function () {
+      function visible(el) { var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+      var re = /^(see|show|load|view)\\s+(more|all)\\s+reviews?$|^show more$|^see more$|^next( page)?\\s*[›>→]?$/i;
+      var list = [].slice.call(document.querySelectorAll('a, button, span[role="button"], input[type="submit"], input[type="button"], li.a-last:not(.a-disabled) a'));
+      for (var i = 0; i < list.length; i++) {
+        var el = list[i];
+        if (el.disabled || el.closest('[data-hook="review"]') || !visible(el)) continue;
+        var txt = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
+        var isNext = el.matches('li.a-last a');
+        if (isNext || re.test(txt)) {
+          el.scrollIntoView({ block: 'center' });
+          el.click();
+          return 'clicked:' + (txt || 'next');
+        }
+      }
+      var seen = list.filter(visible).map(function (e) { return (e.innerText || e.value || e.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim(); })
+        .filter(function (t) { return t && t.length < 40; }).slice(0, 25);
+      return 'none:' + seen.join(' | ');
+    })()
+    """
+
+    private func clickMore() async -> String {
+        await withCheckedContinuation { (c: CheckedContinuation<String, Never>) in
+            web.evaluateJavaScript(Self.clickJS) { result, _ in c.resume(returning: (result as? String) ?? "none:") }
+        }
+    }
+
     private func jsString(_ s: String) -> String {
         (try? JSONEncoder().encode(s)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
     }
@@ -156,72 +184,87 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
 
     func run(asin: String, origin: String, report page: WKWebView) async {
         defer { closeWindow() }
-        // Amazon only lets anyone page through about 100 reviews per view, and sometimes repeats the same
-        // page. So read several different views (sort order x star rating) and stop each one as soon as a
-        // page brings nothing new.
-        struct View { let sort: String; let star: String; let maxPages: Int }
-        var views: [View] = [View(sort: "recent", star: "all_stars", maxPages: 10),
-                             View(sort: "helpful", star: "all_stars", maxPages: 10)]
-        for star in ["five_star", "one_star", "four_star", "two_star", "three_star"] {
-            views.append(View(sort: "recent", star: star, maxPages: 5))
-        }
-        let loadCap = 45
-        var loads = 0
+        // Amazon ignores the page number in the address and always returns the same first reviews, so do what
+        // a person does: open the reviews page and keep clicking "See more reviews" until nothing new appears.
         var seen = Set<String>()
-        var viewReport: [String] = []
         var failedNote = ""
+        var clicks = 0
+        var lastClickInfo = ""
+        let passes: [(sort: String, maxClicks: Int)] = [("recent", 40), ("helpful", 15)]
+        var perPass: [String] = []
 
-        outer: for v in views {
-            var newInView = 0
-            for p in 1...v.maxPages {
-                if loads >= loadCap { break outer }
-                loads += 1
-                report(page, reviews: "[]", status: "Reading reviews… \(seen.count) found (page \(loads))", note: "")
-                guard let url = URL(string: "\(origin)/product-reviews/\(asin)/?ie=UTF8&reviewerType=all_reviews&sortBy=\(v.sort)&filterByStar=\(v.star)&pageNumber=\(p)") else { break }
-                let ok = await load(url)
-                if !ok { failedNote = "A reviews page did not finish loading, so reading stopped early."; break outer }
-                try? await Task.sleep(nanoseconds: 700_000_000)
-                var r = await read()
-                var tries = 0
-                while r.count == 0 && !r.blocked && tries < 5 {
-                    tries += 1
-                    _ = await peek()
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                    r = await read()
+        func absorb(_ r: (blocked: Bool, reviews: String, count: Int, info: String)) -> Int {
+            var fresh = 0
+            if let data = r.reviews.data(using: .utf8),
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+                for item in arr {
+                    let id = (item["id"] as? String) ?? ""
+                    let body = String(((item["body"] as? String) ?? "").prefix(80))
+                    let key = id.isEmpty ? body : id
+                    if !key.isEmpty, seen.insert(key).inserted { fresh += 1 }
                 }
-                if r.blocked {
-                    failedNote = seen.isEmpty
-                        ? "Amazon asked for a sign-in or a robot check on its reviews page (\(r.info)). Sign in to Amazon in this browser, then try again."
-                        : "Amazon asked for a sign-in or a check part-way, so reading stopped with \(seen.count) reviews."
-                    break outer
-                }
-                if r.count == 0 {
-                    if seen.isEmpty {
-                        let details = await peek()
-                        failedNote = "Found no reviews on Amazon's reviews page (\(r.info)) \(details)"
-                        break outer
-                    }
-                    break // this view has no more pages
-                }
-                // count how many of this page's reviews are new
-                var fresh = 0
-                if let data = r.reviews.data(using: .utf8),
-                   let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-                    for item in arr {
-                        let id = (item["id"] as? String) ?? ""
-                        let body = String(((item["body"] as? String) ?? "").prefix(80))
-                        let key = id.isEmpty ? body : id
-                        if !key.isEmpty, seen.insert(key).inserted { fresh += 1 }
-                    }
-                }
-                newInView += fresh
-                report(page, reviews: r.reviews, status: "Reading reviews… \(seen.count) found (page \(loads))", note: "")
-                try? await Task.sleep(nanoseconds: UInt64.random(in: 800_000_000...1_500_000_000))
-                if fresh == 0 { break } // Amazon repeated itself: move on to the next view
             }
-            viewReport.append("\(v.star.replacingOccurrences(of: "_star", with: "").replacingOccurrences(of: "_stars", with: ""))/\(v.sort):\(newInView)")
+            return fresh
         }
-        let summary = "Read \(seen.count) different reviews from \(loads) pages (" + viewReport.joined(separator: ", ") + ")."
+
+        outer: for pass in passes {
+            guard let url = URL(string: "\(origin)/product-reviews/\(asin)/?ie=UTF8&reviewerType=all_reviews&sortBy=\(pass.sort)&pageNumber=1") else { continue }
+            report(page, reviews: "[]", status: "Reading reviews… \(seen.count) found", note: "")
+            if !(await load(url)) { failedNote = "The reviews page did not finish loading."; break }
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            var r = await read()
+            var tries = 0
+            while r.count == 0 && !r.blocked && tries < 6 {
+                tries += 1
+                _ = await peek()
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                r = await read()
+            }
+            if r.blocked {
+                failedNote = seen.isEmpty
+                    ? "Amazon asked for a sign-in or a robot check on its reviews page (\(r.info)). Sign in to Amazon in this browser, then try again."
+                    : "Amazon asked for a sign-in or a check part-way, so reading stopped with \(seen.count) reviews."
+                break
+            }
+            if r.count == 0 {
+                if seen.isEmpty {
+                    let details = await peek()
+                    failedNote = "Found no reviews on Amazon's reviews page (\(r.info)) \(details)"
+                    break
+                }
+                continue
+            }
+            var gained = absorb(r)
+            report(page, reviews: r.reviews, status: "Reading reviews… \(seen.count) found", note: "")
+
+            var stalls = 0
+            for _ in 0..<pass.maxClicks {
+                let res = await clickMore()
+                lastClickInfo = res
+                if res.hasPrefix("none") { break }
+                clicks += 1
+                // wait for new reviews to appear (a few seconds), whether they are added in place or the page reloads
+                var fresh = 0
+                for _ in 0..<5 {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    let rr = await read()
+                    if rr.blocked { failedNote = "Amazon asked for a sign-in or a check part-way, so reading stopped with \(seen.count) reviews."; break outer }
+                    fresh = absorb(rr)
+                    if fresh > 0 {
+                        gained += fresh
+                        report(page, reviews: rr.reviews, status: "Reading reviews… \(seen.count) found", note: "")
+                        break
+                    }
+                }
+                if fresh == 0 { stalls += 1; if stalls >= 2 { break } } else { stalls = 0 }
+                try? await Task.sleep(nanoseconds: UInt64.random(in: 600_000_000...1_200_000_000))
+            }
+            perPass.append("\(pass.sort): \(gained)")
+        }
+        var summary = "Read \(seen.count) different reviews (\(perPass.joined(separator: ", ")); \(clicks) clicks)."
+        if clicks == 0, lastClickInfo.hasPrefix("none") {
+            summary += " Could not find a 'See more reviews' button. Buttons on the page: \(lastClickInfo.dropFirst(5))"
+        }
         report(page, reviews: "[]", status: "", note: failedNote.isEmpty ? summary : failedNote + " " + summary)
     }
 }
