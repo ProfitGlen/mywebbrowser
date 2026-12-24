@@ -104,7 +104,7 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
           star: t('[data-hook="review-star-rating"], [data-hook="cmps-review-star-rating"], [data-hook*="review-star-rating"], .review-rating .a-icon-alt'),
           body: t('[data-hook="review-body"], .review-text-content'),
           dateText: t('[data-hook="review-date"], .review-date'),
-          verified: !!el.querySelector('[data-hook="avp-badge"], [data-hook="avp-badge-linkless"]'),
+          verified: !!el.querySelector('[data-hook="avp-badge"], [data-hook="avp-badge-linkless"]') || /verified purchase/i.test(el.textContent || ''),
           vine: !!el.querySelector('[data-hook*="vine"]')
         });
       });

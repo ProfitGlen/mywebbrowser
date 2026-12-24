@@ -78,7 +78,7 @@ enum ReviewChecker {
         rating: star ? decimal(text(star)) : NaN,
         body: text(el.querySelector('[data-hook="review-body"]')),
         date: parseDate(text(el.querySelector('[data-hook="review-date"]'))),
-        verified: !!el.querySelector('[data-hook="avp-badge"], [data-hook="avp-badge-linkless"]'),
+        verified: !!el.querySelector('[data-hook="avp-badge"], [data-hook="avp-badge-linkless"]') || /verified purchase/i.test(el.textContent || ''),
         vine: !!el.querySelector('[data-hook*="vine"]')
       });
     });
@@ -181,6 +181,8 @@ enum ReviewChecker {
 
     // 2. Verified purchases (Amazon)
     var known = rs.filter(function (r) { return r.verified !== null; });
+    // A real product with several reviews and not one verified purchase almost always means the label was not detected.
+    if (known.length >= 5 && !known.some(function (r) { return r.verified; })) known = [];
     if (known.length >= 5) {
       var v = known.filter(function (r) { return r.verified; }).length / known.length;
       var vp = Math.round(100 * v);
@@ -411,8 +413,12 @@ enum ReviewChecker {
     return data;
   }
 
+  // Amazon rewrites the address (extra parameters) while a page is open; identify the page by product instead.
+  function pageKey() { var a = isAmazon ? amazonAsin() : ''; return a ? location.origin + '|' + a : location.href; }
+
   function run(force) {
-    if (location.href !== state.url) { state.url = location.href; state.more = []; ingestSeen = null; state.dismissed = false; state.open = false; state.busy = ''; ldCache = null; removePanel(); }
+    var key = pageKey();
+    if (key !== state.url) { state.url = key; state.more = []; ingestSeen = null; state.dismissed = false; state.open = false; state.busy = ''; ldCache = null; removePanel(); }
     if (state.dismissed) return;
     var data = collect();
     if (!data) { removePanel(); return; }
