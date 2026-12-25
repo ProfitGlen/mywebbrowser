@@ -149,6 +149,7 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
     (function () {
       function visible(el) { var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
       var re = /^(see|show|load|view)\\s+(more|all)\\s+reviews?$|^show more$|^see more$|^next( page)?\\s*[›>→]?$/i;
+      if (/we limit review access/i.test(document.body ? document.body.innerText : '')) return 'limited:';
       var list = [].slice.call(document.querySelectorAll('a, button, span[role="button"], input[type="submit"], input[type="button"], li.a-last:not(.a-disabled) a'));
       for (var i = 0; i < list.length; i++) {
         var el = list[i];
@@ -251,7 +252,7 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
             for _ in 0..<pass.maxClicks {
                 let res = await clickMore()
                 lastClickInfo = res
-                if res.hasPrefix("none") { break }
+                if res.hasPrefix("none") || res.hasPrefix("limited") { break }
                 clicks += 1
                 // wait for new reviews to appear (a few seconds), whether they are added in place or the page reloads
                 var fresh = 0
@@ -272,7 +273,9 @@ final class ReviewCrawler: NSObject, WKNavigationDelegate {
             perPass.append("\(pass.sort): \(gained)")
         }
         var summary = "Read \(seen.count) different reviews (\(perPass.joined(separator: ", ")); \(clicks) clicks)."
-        if clicks == 0, lastClickInfo.hasPrefix("none") {
+        if clicks == 0, lastClickInfo.hasPrefix("limited") {
+            summary = "Amazon limits how many reviews it shows (its page says it limits review access), so only the first \(seen.count) could be read. Amazon gives no way to see more from here."
+        } else if clicks == 0, lastClickInfo.hasPrefix("none") {
             summary += " Could not find a 'See more reviews' button. \(lastClickInfo.dropFirst(5))"
         }
         report(page, reviews: "[]", status: "", note: failedNote.isEmpty ? summary : failedNote + " " + summary)

@@ -289,14 +289,16 @@ enum ReviewChecker {
     ensureHost();
     var confText = result.confidence === 'good' ? '' : result.confidence === 'medium' ? ' (moderate confidence)' : ' (low confidence: few reviews)';
     var html = '<style>' + CSS + '</style><div class="card"><div class="head" id="head">' +
-      '<div class="ring ' + result.tone + '">' + result.score + '</div>' +
-      '<div><div class="title">' + esc(result.label) + '</div><div class="muted">Review trust score · ' + result.n + ' reviews checked' + esc(confText) + '</div></div>' +
+      (result.confidence === 'low'
+        ? '<div class="ring" style="background:#8e8e93">?</div><div><div class="title">Too few reviews to judge</div><div class="muted">Only ' + result.n + ' reviews could be read, so a score would be a guess</div></div>'
+        : '<div class="ring ' + result.tone + '">' + result.score + '</div><div><div class="title">' + esc(result.label) + '</div><div class="muted">Review trust score · ' + result.n + ' reviews checked' + esc(confText) + '</div></div>') +
       '<button class="x" id="close" title="Hide for this page">×</button></div>';
     if (state.open) {
       html += '<div class="body">';
       result.findings.forEach(function (f) {
         html += '<div class="f"><span class="dot ' + f.level + '"></span><span>' + esc(f.text) + '</span></div>';
       });
+      if (result.confidence === 'low') html += '<div class="f"><span class="dot info"></span><span>What the ' + result.n + ' visible reviews look like (not enough to trust):</span></div>';
       if (!result.findings.length) html += '<div class="f muted">Not enough information to find patterns.</div>';
       if (state.note) html += '<div class="f"><span class="dot info"></span><span>' + esc(state.note) + '</span></div>';
       if (isAmazon && amazonAsin()) {
