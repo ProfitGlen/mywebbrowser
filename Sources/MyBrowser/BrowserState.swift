@@ -62,7 +62,10 @@ final class BrowserState: ObservableObject {
 
         let store = SpaceStore.shared
         let savedID = UUID(uuidString: UserDefaults.standard.string(forKey: BrowserState.lastSpaceKey) ?? "")
-        self.currentSpaceID = store.spaces.first(where: { $0.id == savedID })?.id ?? store.spaces[0].id
+        var startID = store.spaces.first(where: { $0.id == savedID })?.id ?? store.spaces[0].id
+        if !isPrivate, HomeSpace.shouldStartAtHome() { startID = HomeSpace.id } // away a while (e.g. overnight): open on Home
+        self.currentSpaceID = startID
+        if !isPrivate { ActivityTracker.shared.start() }
 
         if isPrivate {
             newTab()
@@ -88,10 +91,15 @@ final class BrowserState: ObservableObject {
         // Memory saver: once a minute, empty tabs you haven't looked at for a while.
         saverTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             self?.runMemorySaver()
+            self?.runHomeReturn()
         }
+        homeObserver = NotificationCenter.default.publisher(for: .mbSystemWoke)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.runHomeReturn() }
     }
 
     private var saverTimer: Timer?
+    private var homeObserver: AnyCancellable?
 
     /// Frees the memory of tabs unused for the chosen time. Tabs and Spaces stay exactly where
     /// they are; a freed tab reloads when you click it. Never touches the tab you're on,

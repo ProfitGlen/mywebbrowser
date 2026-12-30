@@ -58,6 +58,7 @@ struct SettingsView: View {
     @AppStorage("iconOnlyTabs") private var iconOnlyTabs = false
     @AppStorage("keepSignedIn") private var keepSignedIn = true
     @AppStorage("memorySaverMinutes") private var memorySaverMinutes = 30
+    @AppStorage("homeSpaceMinutes") private var homeSpaceMinutes = 15
     @AppStorage("memorySaverProtectPinned") private var memorySaverProtectPinned = true
     @ObservedObject private var hiddenSites = HiddenSitesStore.shared
     @State private var newHiddenSite = ""
@@ -103,6 +104,19 @@ struct SettingsView: View {
             Section("Sidebar") {
                 Toggle("Shrink sidebar to icons automatically", isOn: $autoCollapseSidebar)
                 Text("Shrinks after you click a tab or bookmark in the sidebar, or click the page. Expand it again with ⌘\\ or the sidebar button.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Privacy") {
+                Picker("Return to the Home Space after being away for", selection: $homeSpaceMinutes) {
+                    Text("Never").tag(0)
+                    Text("5 minutes").tag(5)
+                    Text("15 minutes").tag(15)
+                    Text("30 minutes").tag(30)
+                    Text("1 hour").tag(60)
+                }
+                Text("After you haven't used the browser for this long, including while your Mac sleeps overnight, it switches back to your Home Space (the Space named \"Home\", or your first Space). It also opens on Home if the browser was closed that long. Your other Spaces and their tabs stay as they are. Not done while a video or audio is playing.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

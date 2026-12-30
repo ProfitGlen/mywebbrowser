@@ -38,6 +38,12 @@ final class Tab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate,
     /// True after the memory saver emptied the page; the tab keeps its title and icon and reloads when opened.
     private(set) var isDiscarded = false
 
+    /// True if the page has a video or audio element that is playing right now.
+    func isPlayingMedia(_ done: @escaping (Bool) -> Void) {
+        let js = "Array.from(document.querySelectorAll('video,audio')).some(function(m){return !m.paused && !m.ended;})"
+        webView.evaluateJavaScript(js) { result, _ in done((result as? Bool) ?? false) }
+    }
+
     /// Frees the page's memory and web process, keeping the tab (title, icon, address) in place.
     /// Leaves the tab alone if it is loading or playing audio/video.
     func discard() {
