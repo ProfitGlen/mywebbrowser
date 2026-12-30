@@ -173,6 +173,16 @@ struct BrowserCommands: Commands {
                         spaceStore.rename(space.id, to: name)
                     }
                 }
+                Button(SpaceLock.isLocked(space.id) ? "Change PIN for Current Space…" : "Set PIN for Current Space…") {
+                    SpaceLock.setPIN(for: space)
+                    spaceStore.objectWillChange.send()
+                }
+                if SpaceLock.isLocked(space.id) {
+                    Button("Remove PIN from Current Space…") {
+                        SpaceLock.removePIN(for: space)
+                        spaceStore.objectWillChange.send()
+                    }
+                }
                 Button("Delete Current Space…") {
                     if confirmAction("Delete “\(space.name)”?",
                                      message: "Its tabs will be closed. Bookmarks and history are kept.",
