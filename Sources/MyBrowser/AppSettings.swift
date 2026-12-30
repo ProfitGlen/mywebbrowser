@@ -59,6 +59,19 @@ struct SettingsView: View {
     @AppStorage("keepSignedIn") private var keepSignedIn = true
     @AppStorage("memorySaverMinutes") private var memorySaverMinutes = 30
     @AppStorage("homeSpaceMinutes") private var homeSpaceMinutes = 15
+    @AppStorage("homeSpaceDailyOn") private var homeDailyOn = false
+    @AppStorage("homeSpaceDailyMinute") private var homeDailyMinute = 420
+    @AppStorage("askBeforeClosingPinned") private var askBeforeClosingPinned = true
+    @State private var hasPinPassword = PinProtection.hasPassword
+
+    private var dailyTime: Binding<Date> {
+        Binding(
+            get: { Calendar.current.date(bySettingHour: homeDailyMinute / 60, minute: homeDailyMinute % 60, second: 0, of: Date()) ?? Date() },
+            set: {
+                let c = Calendar.current.dateComponents([.hour, .minute], from: $0)
+                homeDailyMinute = (c.hour ?? 7) * 60 + (c.minute ?? 0)
+            })
+    }
     @AppStorage("memorySaverProtectPinned") private var memorySaverProtectPinned = true
     @ObservedObject private var hiddenSites = HiddenSitesStore.shared
     @State private var newHiddenSite = ""
@@ -116,7 +129,29 @@ struct SettingsView: View {
                     Text("30 minutes").tag(30)
                     Text("1 hour").tag(60)
                 }
+                Toggle("Also return to Home every day at", isOn: $homeDailyOn)
+                    .onChange(of: homeDailyOn) { on in if on { HomeSpace.markDailyDone() } }
+                if homeDailyOn {
+                    DatePicker("Time", selection: dailyTime, displayedComponents: .hourAndMinute)
+                }
                 Text("After you haven't used the browser for this long, including while your Mac sleeps overnight, it switches back to your Home Space (the Space named \"Home\", or your first Space). It also opens on Home if the browser was closed that long. Your other Spaces and their tabs stay as they are. Not done while a video or audio is playing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Pinned tabs") {
+                Toggle("Ask before closing a pinned tab", isOn: $askBeforeClosingPinned)
+                HStack {
+                    Text(hasPinPassword ? "Password to close or unpin: set" : "Password to close or unpin: not set")
+                    Spacer()
+                    Button(hasPinPassword ? "Change…" : "Set Password…") {
+                        PinProtection.setPassword(); hasPinPassword = PinProtection.hasPassword
+                    }
+                    if hasPinPassword {
+                        Button("Remove…") { PinProtection.removePassword(); hasPinPassword = PinProtection.hasPassword }
+                    }
+                }
+                Text("With a password set, closing or unpinning a pinned tab asks for it. It stops accidental and casual closing; it is not strong security.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -221,6 +256,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 780)
+        .frame(width: 480, height: 860)
     }
 }

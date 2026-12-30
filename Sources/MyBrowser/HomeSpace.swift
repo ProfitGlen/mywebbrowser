@@ -58,6 +58,34 @@ enum HomeSpace {
         return (spaces.first { $0.name.trimmingCharacters(in: .whitespaces).lowercased() == "home" } ?? spaces[0]).id
     }
 
+    // Daily schedule ("go back to Home every day at 7:00")
+    static let dailyOnKey = "homeSpaceDailyOn"
+    static let dailyMinuteKey = "homeSpaceDailyMinute"
+    static let dailyLastKey = "homeSpaceDailyLast"
+
+    static var dailyOn: Bool { UserDefaults.standard.bool(forKey: dailyOnKey) }
+    static var dailyMinute: Int { UserDefaults.standard.object(forKey: dailyMinuteKey) as? Int ?? 420 }
+
+    /// The most recent scheduled moment that is not in the future (nil if the schedule is off).
+    static func lastScheduledMoment(now: Date = Date()) -> Date? {
+        guard dailyOn else { return nil }
+        let cal = Calendar.current
+        guard let today = cal.date(bySettingHour: dailyMinute / 60, minute: dailyMinute % 60, second: 0, of: now) else { return nil }
+        return today <= now ? today : cal.date(byAdding: .day, value: -1, to: today)
+    }
+
+    static func markDailyDone() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: dailyLastKey)
+    }
+
+    /// At launch: a scheduled time has passed since the browser last handled one (e.g. it was closed overnight).
+    static func dailyCatchUpDue() -> Bool {
+        guard let moment = lastScheduledMoment(),
+              let last = UserDefaults.standard.object(forKey: dailyLastKey) as? Double else { return false }
+        if last < moment.timeIntervalSince1970 { markDailyDone(); return true }
+        return false
+    }
+
     /// True when the browser was last used longer ago than the chosen time (e.g. it was quit overnight).
     static func shouldStartAtHome() -> Bool {
         guard minutes > 0,
@@ -84,6 +112,28 @@ extension BrowserState {
             }
         } else {
             go()
+        }
+    }
+}
+
+extension BrowserState {
+    /// At the scheduled time each day (or when the Mac wakes after it), go back to the Home Space.
+    func runDailyReturn() {
+        guard !isPrivate, let moment = HomeSpace.lastScheduledMoment(),
+              moment.timeIntervalSince1970 > dailyHandled else { return }
+        let home = HomeSpace.id
+        let finish: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.dailyHandled = moment.timeIntervalSince1970
+            HomeSpace.markDailyDone()
+            if self.currentSpaceID != home { self.switchSpace(home) }
+        }
+        if currentSpaceID != home, let tab = selected {
+            tab.isPlayingMedia { playing in
+                if !playing { DispatchQueue.main.async(execute: finish) }   // otherwise try again next minute
+            }
+        } else {
+            finish()
         }
     }
 }

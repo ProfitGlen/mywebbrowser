@@ -63,7 +63,7 @@ final class BrowserState: ObservableObject {
         let store = SpaceStore.shared
         let savedID = UUID(uuidString: UserDefaults.standard.string(forKey: BrowserState.lastSpaceKey) ?? "")
         var startID = store.spaces.first(where: { $0.id == savedID })?.id ?? store.spaces[0].id
-        if !isPrivate, HomeSpace.shouldStartAtHome() { startID = HomeSpace.id } // away a while (e.g. overnight): open on Home
+        if !isPrivate, HomeSpace.shouldStartAtHome() || HomeSpace.dailyCatchUpDue() { startID = HomeSpace.id } // away a while (e.g. overnight): open on Home
         self.currentSpaceID = startID
         if !isPrivate { ActivityTracker.shared.start() }
 
@@ -92,14 +92,17 @@ final class BrowserState: ObservableObject {
         saverTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             self?.runMemorySaver()
             self?.runHomeReturn()
+            self?.runDailyReturn()
         }
         homeObserver = NotificationCenter.default.publisher(for: .mbSystemWoke)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.runHomeReturn() }
+            .sink { [weak self] _ in self?.runHomeReturn(); self?.runDailyReturn() }
     }
 
     private var saverTimer: Timer?
     private var homeObserver: AnyCancellable?
+    /// The newest daily-schedule moment this window has already acted on (starts at "now" so past moments don't fire).
+    var dailyHandled = Date().timeIntervalSince1970
 
     /// Frees the memory of tabs unused for the chosen time. Tabs and Spaces stay exactly where
     /// they are; a freed tab reloads when you click it. Never touches the tab you're on,
@@ -186,6 +189,7 @@ final class BrowserState: ObservableObject {
 
     func close(_ tab: Tab) {
         guard tabs.contains(where: { $0.id == tab.id }) else { return }
+        if tab.isPinned && !PinProtection.authorizeClose(tab) { return }
         let spaceID = tab.spaceID
         let position = tabs.filter { $0.spaceID == spaceID }.firstIndex(where: { $0.id == tab.id }) ?? 0
         let wasPinned = tab.isPinned
@@ -329,6 +333,7 @@ final class BrowserState: ObservableObject {
     }
 
     func togglePin(_ tab: Tab) {
+        if tab.isPinned && !PinProtection.authorizeUnpin(tab) { return }
         tab.isPinned.toggle()
         tab.pinnedURL = tab.isPinned ? tab.url : nil
         savePins()
