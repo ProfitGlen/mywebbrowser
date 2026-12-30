@@ -186,10 +186,10 @@ struct BrowserCommands: Commands {
             // Ctrl+1 ... Ctrl+9 jump to the first nine spaces.
             ForEach(Array(spaceStore.spaces.enumerated()), id: \.element.id) { index, space in
                 if index < 9 {
-                    Button(space.name) { state?.switchSpace(space.id) }
+                    Button(space.name + (SpaceLock.isLocked(space.id) ? "  🔒" : "")) { state?.switchSpace(space.id) }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .control)
                 } else {
-                    Button(space.name) { state?.switchSpace(space.id) }
+                    Button(space.name + (SpaceLock.isLocked(space.id) ? "  🔒" : "")) { state?.switchSpace(space.id) }
                 }
             }
         }

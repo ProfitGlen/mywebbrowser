@@ -63,7 +63,8 @@ final class BrowserState: ObservableObject {
         let store = SpaceStore.shared
         let savedID = UUID(uuidString: UserDefaults.standard.string(forKey: BrowserState.lastSpaceKey) ?? "")
         var startID = store.spaces.first(where: { $0.id == savedID })?.id ?? store.spaces[0].id
-        if !isPrivate, HomeSpace.shouldStartAtHome() || HomeSpace.dailyCatchUpDue() { startID = HomeSpace.id } // away a while (e.g. overnight): open on Home
+        if !isPrivate, HomeSpace.shouldStartAtHome() || HomeSpace.dailyCatchUpDue() { startID = HomeSpace.id }
+        if !isPrivate, SpaceLock.isLocked(startID) { startID = HomeSpace.id } // never open straight into a PIN-locked Space // away a while (e.g. overnight): open on Home
         self.currentSpaceID = startID
         if !isPrivate { ActivityTracker.shared.start() }
 
@@ -176,6 +177,7 @@ final class BrowserState: ObservableObject {
 
     func select(_ tab: Tab) {
         if tab.spaceID != currentSpaceID {
+            if SpaceLock.isLocked(tab.spaceID), let locked = SpaceStore.shared.space(tab.spaceID), !SpaceLock.authorize(locked) { return }
             currentSpaceID = tab.spaceID
             UserDefaults.standard.set(tab.spaceID.uuidString, forKey: BrowserState.lastSpaceKey)
         }
@@ -215,8 +217,9 @@ final class BrowserState: ObservableObject {
 
     // MARK: Spaces
 
-    func switchSpace(_ id: UUID) {
-        guard id != currentSpaceID, SpaceStore.shared.space(id) != nil else { return }
+    func switchSpace(_ id: UUID, bypassLock: Bool = false) {
+        guard id != currentSpaceID, let target = SpaceStore.shared.space(id) else { return }
+        if !bypassLock, SpaceLock.isLocked(id), !SpaceLock.authorize(target) { return }
         currentSpaceID = id
         UserDefaults.standard.set(id.uuidString, forKey: BrowserState.lastSpaceKey)
         showFind = false
@@ -239,6 +242,9 @@ final class BrowserState: ObservableObject {
     }
 
     func deleteSpace(_ id: UUID) {
+        if SpaceLock.isLocked(id), let space = SpaceStore.shared.space(id),
+           !SpaceLock.authorize(space, title: "Delete “\(space.name)”?") { return }
+        SpaceLock.forget(id)
         SpaceStore.shared.delete(id) // reconcile() below cleans up tabs in every window
     }
 

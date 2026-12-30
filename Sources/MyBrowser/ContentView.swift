@@ -428,6 +428,7 @@ struct SpaceSwitcher: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .overlay(alignment: .bottomTrailing) { SpaceLockBadge(id: space.id) }
                     .help(space.name)
                     .contextMenu { SpaceMenuContent(space: space) }
                 }
@@ -493,6 +494,17 @@ struct SpaceMenuContent: View {
                         alert.runModal()
                     }
                 }
+            }
+        }
+        Divider()
+        Button(SpaceLock.isLocked(space.id) ? "Change PIN…" : "Set PIN…") {
+            SpaceLock.setPIN(for: space)
+            spaceStore.objectWillChange.send()
+        }
+        if SpaceLock.isLocked(space.id) {
+            Button("Remove PIN…") {
+                SpaceLock.removePIN(for: space)
+                spaceStore.objectWillChange.send()
             }
         }
         Divider()
@@ -783,6 +795,7 @@ struct CollapsedSidebar: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .overlay(alignment: .bottomTrailing) { SpaceLockBadge(id: space.id) }
                     .help(space.name)
                     .contextMenu { SpaceMenuContent(space: space) }
                 }
@@ -1034,6 +1047,7 @@ struct SpaceButtons: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .overlay(alignment: .bottomTrailing) { SpaceLockBadge(id: space.id) }
                 .help(space.name)
                 .contextMenu { SpaceMenuContent(space: space) }
             }

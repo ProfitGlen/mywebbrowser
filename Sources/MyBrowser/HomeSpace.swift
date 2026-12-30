@@ -104,7 +104,7 @@ extension BrowserState {
               Date().timeIntervalSince(ActivityTracker.shared.last) > Double(HomeSpace.minutes) * 60 else { return }
         let go: () -> Void = { [weak self] in
             guard let self, self.currentSpaceID != home else { return }
-            self.switchSpace(home)
+            self.switchSpace(home, bypassLock: true)
         }
         if let tab = selected {
             tab.isPlayingMedia { playing in
@@ -126,7 +126,7 @@ extension BrowserState {
             guard let self else { return }
             self.dailyHandled = moment.timeIntervalSince1970
             HomeSpace.markDailyDone()
-            if self.currentSpaceID != home { self.switchSpace(home) }
+            if self.currentSpaceID != home { self.switchSpace(home, bypassLock: true) }
         }
         if currentSpaceID != home, let tab = selected {
             tab.isPlayingMedia { playing in

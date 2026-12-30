@@ -13,7 +13,7 @@ enum PinProtection {
     static var askBeforeClosing: Bool { defaults.object(forKey: askKey) as? Bool ?? true }
     static var hasPassword: Bool { defaults.string(forKey: hashKey) != nil }
 
-    private static func hash(_ password: String, salt: String) -> String {
+    static func hash(_ password: String, salt: String) -> String {
         var data = Data((salt + password).utf8)
         for _ in 0..<50_000 { data = Data(SHA256.hash(data: data)) }
         return data.map { String(format: "%02x", $0) }.joined()
