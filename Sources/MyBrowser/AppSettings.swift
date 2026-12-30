@@ -58,7 +58,7 @@ struct SettingsView: View {
     @AppStorage("iconOnlyTabs") private var iconOnlyTabs = false
     @AppStorage("keepSignedIn") private var keepSignedIn = true
     @AppStorage("memorySaverMinutes") private var memorySaverMinutes = 30
-    @AppStorage("memorySaverProtectPinned") private var memorySaverProtectPinned = false
+    @AppStorage("memorySaverProtectPinned") private var memorySaverProtectPinned = true
     @ObservedObject private var hiddenSites = HiddenSitesStore.shared
     @State private var newHiddenSite = ""
     @AppStorage("blockYouTubeAds") private var blockYouTubeAds = true

@@ -121,6 +121,7 @@ struct BrowserCommands: Commands {
             Button("Actual Size") { state?.selected?.resetZoom() }
                 .keyboardShortcut("0", modifiers: .command)
             Divider()
+            Button("Reload All Pinned Tabs") { state?.reloadPinnedTabs() }
             Button("Review Score Diagnostics") { ReviewChecker.diagnose(state?.selected) }
         }
 

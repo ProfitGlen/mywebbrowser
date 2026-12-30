@@ -101,7 +101,7 @@ final class BrowserState: ObservableObject {
         let defaults = UserDefaults.standard
         let minutes = defaults.object(forKey: "memorySaverMinutes") as? Int ?? 30
         guard minutes > 0 else { return }
-        let protectPinned = defaults.bool(forKey: "memorySaverProtectPinned")
+        let protectPinned = defaults.object(forKey: "memorySaverProtectPinned") as? Bool ?? true
         let cutoff = Date().addingTimeInterval(-Double(minutes) * 60)
         for tab in tabs where tab.id != selectedID && tab.lastActive < cutoff {
             if protectPinned && tab.isPinned { continue }
@@ -351,6 +351,16 @@ final class BrowserState: ObservableObject {
             result[fallbackSpace] = legacy.compactMap { URL(string: $0) }
         }
         return result
+    }
+
+    /// Reloads every pinned tab from the address it was pinned at (in all spaces), waking any that
+    /// the memory saver emptied or that never finished loading.
+    func reloadPinnedTabs() {
+        for tab in tabs where tab.isPinned {
+            if let url = tab.pinnedURL ?? tab.url, url.scheme == "http" || url.scheme == "https" {
+                tab.load(url)
+            }
+        }
     }
 
     // MARK: Navigation
